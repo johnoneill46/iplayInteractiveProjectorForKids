@@ -42,7 +42,7 @@ export const DEFAULTS = {
   shadowUseBlobSize: true,
 
   // ---- Display ----
-  showDebugOverlay: false,  // draw detected head boxes on the game canvas
+  showDebugOverlay: false,  // draw projector-space grid + points on the stage
   showCalibrationGrid: false,
   showBlobBoxes: true,      // boxes inside debug preview
   showCenterPoints: true,   // crosshair on centroids in debug preview
@@ -82,7 +82,7 @@ const PARAMS = [
   { key: 'shadowUseBlobSize',  label: 'Scale with blob size', kind: 'shadow', type: 'bool' },
 
   // DISPLAY
-  { key: 'showDebugOverlay',    label: 'Debug overlay on stage',     kind: 'display', type: 'bool' },
+  { key: 'showDebugOverlay',    label: 'Debug overlay on stage',     kind: 'display', type: 'bool', help: 'Draws the projector-space activity grid and detection points on the projected picture.' },
   { key: 'showCalibrationGrid', label: 'Show calibration grid',      kind: 'display', type: 'bool' },
   { key: 'showBlobBoxes',       label: 'Show blob boxes (preview)',  kind: 'display', type: 'bool' },
   { key: 'showCenterPoints',    label: 'Show centers (preview)',     kind: 'display', type: 'bool' },

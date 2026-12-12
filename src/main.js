@@ -9,6 +9,7 @@ import { RippleLayer } from './core/rippleLayer.js';
 import { settings } from './core/settings.js';
 import { ThreeRenderer } from './core/threeRenderer.js';
 import { DetectionShadowLayer } from './core/detectionShadowLayer.js';
+import { drawProjectorGrid } from './core/debugOverlay.js';
 import { SettingsPanel } from './ui/settingsPanel.js';
 import { CameraPreview } from './ui/cameraPreview.js';
 import { NavArrows } from './ui/navArrows.js';
@@ -201,6 +202,9 @@ function boot() {
     try { detectionShadow.render(ctx); } catch (e) { console.error('[wiggle] shadow render err', e); }
     try { scene.render(t); } catch (e) { console.error('[wiggle] render err', e); }
     try { ripples.render(ctx); } catch (e) { console.error('[wiggle] ripple render err', e); }
+    if (settings.get('showDebugOverlay')) {
+      try { drawProjectorGrid(ctx, motion, viewport.w, viewport.h); } catch (e) { console.error('[wiggle] debug overlay err', e); }
+    }
   });
 
   // Background pause

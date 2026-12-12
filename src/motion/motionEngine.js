@@ -15,6 +15,10 @@
 //                        bx0, by0, bx1, by1, id, size, rawX, rawY, timestamp }
 // Where x,y are PROJECTOR-space normalized 0..1 (post-mapping). rawX/rawY are
 // the source webcam coords for debug.
+//   signal.grid / level / centroid, getMotionAt(), getMotionInRect() are also
+// in PROJECTOR space: each sample pixel is routed through a lookup table
+// (rebuilt when the calibration changes) and pixels outside the projected
+// picture are ignored.
 
 import { settings } from '../core/settings.js';
 import { CameraTransform } from '../core/cameraTransform.js';
@@ -25,6 +29,7 @@ const SAMPLE_W = 128;
 const SAMPLE_H = 96;
 const GRID_W = 16;
 const GRID_H = 12;
+const BLOB_MARGIN = 0.05; // blobs mapped this far outside the projection are still kept
 
 export class MotionEngine {
   constructor() {
@@ -62,6 +67,19 @@ export class MotionEngine {
     this.gridH = GRID_H;
     this.grid = new Float32Array(GRID_W * GRID_H);
     this._cellAccum = new Float32Array(GRID_W * GRID_H);
+
+    // Projector-space lookup tables, rebuilt whenever the calibration changes.
+    // pixelToCell[i] = grid cell the sample pixel's centre maps into, or -1 if
+    // it falls outside the projected picture. _cellNorm[c] = 1 / (#pixels
+    // feeding cell c), so perspective doesn't make near cells read hotter.
+    this._pixelToCell = new Int16Array(SAMPLE_W * SAMPLE_H);
+    this._pixMapX = new Float32Array(SAMPLE_W * SAMPLE_H);
+    this._pixMapY = new Float32Array(SAMPLE_W * SAMPLE_H);
+    this._cellNorm = new Float32Array(GRID_W * GRID_H);
+    this._projPixels = 0;
+    this._mapTmp = { x: 0, y: 0 };
+    this._buildProjectionLUT();
+    this.calibrator.onChange(() => this._buildProjectionLUT());
 
     // Mask + visited buffers reused per frame.
     this.mask = new Uint8Array(SAMPLE_W * SAMPLE_H);
@@ -325,6 +343,31 @@ export class MotionEngine {
     this._timer = setTimeout(() => this._tick(), this.sampleInterval);
   }
 
+  _buildProjectionLUT() {
+    const counts = new Uint32Array(GRID_W * GRID_H);
+    const tmp = this._mapTmp;
+    let inside = 0;
+    for (let y = 0; y < SAMPLE_H; y++) {
+      for (let x = 0; x < SAMPLE_W; x++) {
+        const i = y * SAMPLE_W + x;
+        this.calibrator.mapInto((x + 0.5) / SAMPLE_W, (y + 0.5) / SAMPLE_H, tmp);
+        this._pixMapX[i] = tmp.x;
+        this._pixMapY[i] = tmp.y;
+        if (tmp.x >= 0 && tmp.x < 1 && tmp.y >= 0 && tmp.y < 1) {
+          const cell = ((tmp.y * GRID_H) | 0) * GRID_W + ((tmp.x * GRID_W) | 0);
+          this._pixelToCell[i] = cell;
+          counts[cell]++;
+          inside++;
+        } else {
+          this._pixelToCell[i] = -1;
+        }
+      }
+    }
+    // Cells fed by only a pixel or two are too noisy to trust; leave them at 0.
+    for (let c = 0; c < counts.length; c++) this._cellNorm[c] = counts[c] >= 3 ? 1 / counts[c] : 0;
+    this._projPixels = inside;
+  }
+
   _drawTransformedFrame() {
     CameraTransform.draw(this.ctx, this.video, SAMPLE_W, SAMPLE_H);
   }
@@ -344,33 +387,33 @@ export class MotionEngine {
 
     let totalActive = 0;
     let sumX = 0, sumY = 0;
-    for (let i = 0; i < this.grid.length; i++) {
-      this.grid[i] = 0;
-      this._cellAccum[i] = 0;
-    }
-    const cellW = SAMPLE_W / GRID_W;
-    const cellH = SAMPLE_H / GRID_H;
+    const cellAccum = this._cellAccum;
+    for (let i = 0; i < cellAccum.length; i++) cellAccum[i] = 0;
+    const lut = this._pixelToCell;
+    const mapX = this._pixMapX;
+    const mapY = this._pixMapY;
 
-    for (let y = 0; y < SAMPLE_H; y++) {
-      const gyBase = ((y / cellH) | 0) * GRID_W;
-      for (let x = 0; x < SAMPLE_W; x++) {
-        const i = y * SAMPLE_W + x;
-        const o = i * 4;
-        const gray = (data[o] + data[o + 1] + data[o + 2]) * 0.3333;
-        let active = 0;
-        if (useBg) {
-          const diff = gray - this.background.frame[i];
-          if ((diff < -threshold) || (diff > threshold)) active = 1;
-        } else {
-          if (gray < darkness) active = 1;
-        }
-        this.mask[i] = active;
-        if (active) {
-          const gx = (x / cellW) | 0;
-          this._cellAccum[gyBase + gx]++;
+    // grid / level / centroid are in PROJECTOR space: each active pixel is
+    // routed through the calibration LUT; pixels outside the projection are
+    // ignored (but stay in the mask for blob detection).
+    for (let i = 0; i < len; i++) {
+      const o = i * 4;
+      const gray = (data[o] + data[o + 1] + data[o + 2]) * 0.3333;
+      let active = 0;
+      if (useBg) {
+        const diff = gray - this.background.frame[i];
+        if ((diff < -threshold) || (diff > threshold)) active = 1;
+      } else {
+        if (gray < darkness) active = 1;
+      }
+      this.mask[i] = active;
+      if (active) {
+        const cell = lut[i];
+        if (cell >= 0) {
+          cellAccum[cell]++;
           totalActive++;
-          sumX += x;
-          sumY += y;
+          sumX += mapX[i];
+          sumY += mapY[i];
         }
       }
     }
@@ -388,17 +431,17 @@ export class MotionEngine {
       this.maskCtx.putImageData(maskImg, 0, 0);
     }
 
-    // Normalize grid intensities.
-    const cellPixels = cellW * cellH;
-    for (let i = 0; i < this._cellAccum.length; i++) {
-      this.grid[i] = Math.min(1, (this._cellAccum[i] / cellPixels) * 1.4);
+    // Normalize grid intensities by how many camera pixels feed each cell.
+    const cellNorm = this._cellNorm;
+    for (let i = 0; i < cellAccum.length; i++) {
+      this.grid[i] = Math.min(1, cellAccum[i] * cellNorm[i] * 1.4);
     }
 
-    const level = Math.min(1, totalActive / (len * 0.18));
+    const level = this._projPixels > 0 ? Math.min(1, totalActive / (this._projPixels * 0.18)) : 0;
     let cx = 0.5, cy = 0.5;
     if (totalActive > 30) {
-      cx = sumX / totalActive / SAMPLE_W;
-      cy = sumY / totalActive / SAMPLE_H;
+      cx = sumX / totalActive;
+      cy = sumY / totalActive;
     }
     cx = this._lastCentroid.x * 0.5 + cx * 0.5;
     cy = this._lastCentroid.y * 0.5 + cy * 0.5;
@@ -461,13 +504,18 @@ export class MotionEngine {
         }
 
         if (area >= minA && area <= maxA) {
+          const rawX = (sumX / area) / w;
+          const rawY = (sumY / area) / h;
+          // Drop blobs whose mapped centre is off the projected picture.
+          const m = this.calibrator.mapInto(rawX, rawY, this._mapTmp);
+          if (m.x < -BLOB_MARGIN || m.x > 1 + BLOB_MARGIN || m.y < -BLOB_MARGIN || m.y > 1 + BLOB_MARGIN) continue;
           const bbW = maxX - minX + 1;
           const bbH = maxY - minY + 1;
           const aspect = Math.min(bbW, bbH) / Math.max(bbW, bbH);
           const compact = area / (bbW * bbH);
           found.push({
-            rawX: (sumX / area) / w,
-            rawY: (sumY / area) / h,
+            rawX,
+            rawY,
             bx0: minX / w, by0: minY / h, bx1: (maxX + 1) / w, by1: (maxY + 1) / h,
             area, aspect, compact,
           });
@@ -501,7 +549,10 @@ export class MotionEngine {
       const p = this._points[i];
       if (i >= found.length) { p.alive = false; continue; }
       const blob = found[i];
-      const mapped = this.calibrator.map(blob.rawX, blob.rawY);
+      const mapped = this.calibrator.mapInto(blob.rawX, blob.rawY, this._mapTmp);
+      // Blobs within the margin are kept but clamped onto the picture.
+      mapped.x = mapped.x < 0 ? 0 : mapped.x > 1 ? 1 : mapped.x;
+      mapped.y = mapped.y < 0 ? 0 : mapped.y > 1 ? 1 : mapped.y;
 
       // Continue ID from previous frame if matched
       let id;
