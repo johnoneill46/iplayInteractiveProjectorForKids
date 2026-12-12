@@ -41,20 +41,22 @@ export class SettingsPanel {
           <section class="settings-section">
             <h3>Background</h3>
             <div class="settings-row">
-              <div class="prev-grid">
-                <div class="prev-cell"><canvas class="prev-canvas" data-prev="raw"></canvas><div class="prev-label">Raw</div></div>
-                <div class="prev-cell"><canvas class="prev-canvas" data-prev="transformed"></canvas><div class="prev-label">Transformed</div></div>
-                <div class="prev-cell"><canvas class="prev-canvas" data-prev="background"></canvas><div class="prev-label">Background</div></div>
+              <div class="prev-grid prev-grid-3">
+                <div class="prev-cell"><canvas class="prev-canvas" data-prev="background"></canvas><div class="prev-label">Background (live)</div></div>
+                <div class="prev-cell"><canvas class="prev-canvas" data-prev="transformed"></canvas><div class="prev-label">Current frame</div></div>
                 <div class="prev-cell"><canvas class="prev-canvas" data-prev="mask"></canvas><div class="prev-label">Motion mask</div></div>
-                <div class="prev-cell prev-wide"><canvas class="prev-canvas" data-prev="detection"></canvas><div class="prev-label">Detection overlay</div></div>
+              </div>
+              <div class="prev-grid">
+                <div class="prev-cell"><canvas class="prev-canvas" data-prev="raw"></canvas><div class="prev-label">Raw camera</div></div>
+                <div class="prev-cell"><canvas class="prev-canvas" data-prev="detection"></canvas><div class="prev-label">Detection overlay</div></div>
               </div>
             </div>
             <div class="settings-buttons">
-              <button class="btn-primary" data-act="capture-bg" type="button">Capture Background</button>
+              <button class="btn-primary" data-act="capture-bg" type="button">Capture Background (B)</button>
               <button class="btn-secondary" data-act="reset-bg" type="button">Reset Background</button>
               <span class="bg-status" data-bg-status></span>
             </div>
-            <div class="help">Capture is taken AFTER camera rotation/flip is applied. Stand outside the frame when capturing.</div>
+            <div class="help">Capture is taken AFTER camera rotation/flip is applied. Stand outside the picture when capturing. The background then keeps learning slowly (see Adaptive background); the mask shows dark red outside the projected area.</div>
           </section>
 
           <!-- STATS -->
@@ -93,8 +95,8 @@ export class SettingsPanel {
     for (const p of settings.params()) {
       (grouped[p.kind] || (grouped[p.kind] = [])).push(p);
     }
-    const order = ['camera', 'detection', 'interaction', 'shadow', 'display'];
-    const labels = { camera: 'Camera', detection: 'Detection', interaction: 'Interaction', shadow: 'Blue shadow', display: 'Display' };
+    const order = ['camera', 'detection', 'background', 'interaction', 'shadow', 'display'];
+    const labels = { camera: 'Camera', detection: 'Detection', background: 'Adaptive background', interaction: 'Interaction', shadow: 'Blue shadow', display: 'Display' };
     for (const kind of order) {
       const items = grouped[kind];
       if (!items) continue;
@@ -342,10 +344,10 @@ export class SettingsPanel {
       ctx.fillStyle = '#000'; ctx.fillRect(0, 0, c.width, c.height);
       if (this.motion.background.isCaptured()) {
         // Render the stored grayscale frame at native sample size then upscale.
-        const tmp = document.createElement('canvas');
+        const tmp = this._bgTmp || (this._bgTmp = document.createElement('canvas'));
         tmp.width = this.motion.background.width;
         tmp.height = this.motion.background.height;
-        const tctx = tmp.getContext('2d');
+        const tctx = tmp.getContext('2d', { willReadFrequently: true });
         this.motion.background.drawInto(tctx);
         ctx.drawImage(tmp, 0, 0, c.width, c.height);
       } else {
@@ -431,10 +433,12 @@ export class SettingsPanel {
   _drawStats() {
     const el = this.el.querySelector('[data-stats]');
     if (!el) return;
+    this._refreshBgStatus(); // auto-recaptures happen in the background
     const v = this.motion.videoElement;
     const res = v && v.videoWidth ? `${v.videoWidth}×${v.videoHeight}` : '—';
     const alive = this.motion.signal.points.filter(p => p.alive).length;
     const bg = this.motion.background.isCaptured() ? 'captured' : 'none';
+    const st = this.motion.stats;
     const calId = this.motion.calibrator.isIdentity() ? 'identity (default)' : 'custom';
     const cam = this.motion.cameras.find(c => c.deviceId === this.motion.currentCameraId());
     const camLabel = cam ? escapeHtml(cam.label) : '—';
@@ -444,6 +448,8 @@ export class SettingsPanel {
       <div class="stat"><span>Detected</span><b>${alive}</b></div>
       <div class="stat"><span>Background</span><b>${bg}</b></div>
       <div class="stat"><span>Calibration</span><b>${calId}</b></div>
+      <div class="stat"><span>Brightness gain</span><b>${st.gain.toFixed(2)}</b></div>
+      <div class="stat"><span>Active in picture</span><b>${(st.activeFrac * 100).toFixed(1)}%${st.settling ? ' (settling)' : ''}</b></div>
       <div class="stat"><span>Rotation</span><b>${settings.get('cameraRotation')}°  flip ${settings.get('cameraFlipH') ? 'H' : ''}${settings.get('cameraFlipV') ? 'V' : ''}</b></div>
     `;
   }

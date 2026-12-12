@@ -14,6 +14,7 @@ export class SceneManager {
     this.current = null;
     this.factories = [];
     this.index = 0;
+    this.onLoad = null; // optional (index, Factory) callback after a scene loads
   }
 
   registerGames(factories) {
@@ -83,6 +84,10 @@ export class SceneManager {
 
     if (direction === 'right') this._slide('slide-in-right');
     else if (direction === 'left') this._slide('slide-in-left');
+
+    if (this.onLoad) {
+      try { this.onLoad(idx, Factory); } catch (e) { console.error(e); }
+    }
   }
 
   _slide(cls) {

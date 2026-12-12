@@ -27,6 +27,12 @@ export const DEFAULTS = {
   minAspectRatio: 0.3,
   minCompactness: 0.35,
 
+  // ---- Adaptive background ----
+  bgLearnRate: 0.03,        // per sample (~18 Hz) where nobody is
+  bgLearnInBlobs: 0.002,    // per sample inside / near blobs (~30 s to absorb a still child)
+  lightChangeFraction: 0.35,// >this fraction of the picture active at once = lighting change
+  autoRecaptureOnSceneChange: true,
+
   // ---- Interaction ----
   clickCooldown: 0.8,
   clickRadius: 0.1,
@@ -67,6 +73,12 @@ const PARAMS = [
   { key: 'blobSmoothing',    label: 'Smoothing',          min: 0,    max: 0.95,  step: 0.05, kind: 'detection', help: 'Exponential smoothing on centroids. Higher = less jitter.' },
   { key: 'maxHeads',         label: 'Max detection points', min: 1,  max: 8,     step: 1,    kind: 'detection' },
   { key: 'sampleRate',       label: 'Sample rate (Hz)',   min: 8,    max: 30,    step: 1,    kind: 'detection' },
+
+  // ADAPTIVE BACKGROUND
+  { key: 'bgLearnRate',        label: 'Learn rate (empty areas)', min: 0, max: 0.2, step: 0.005, kind: 'background', help: 'How fast the background absorbs changes where nobody is. 0 = fixed snapshot.' },
+  { key: 'bgLearnInBlobs',     label: 'Learn rate (under people)', min: 0, max: 0.02, step: 0.001, kind: 'background', help: 'Very slow, so someone standing still fades into the background after ~30 s.' },
+  { key: 'lightChangeFraction',label: 'Light-change guard', min: 0.1, max: 0.9, step: 0.05, kind: 'background', help: 'If more than this fraction of the picture changes at once, ignore it and relearn quickly.' },
+  { key: 'autoRecaptureOnSceneChange', label: 'Recapture on scene change', kind: 'background', type: 'bool', help: 'After switching scene, wait ~1.2 s then recapture the background once things are quiet.' },
 
   // INTERACTION
   { key: 'clickCooldown',  label: 'Click cooldown (s)',  min: 0.1, max: 3.0, step: 0.05, kind: 'interaction', help: 'Time after a hit before the same spot can fire again.' },

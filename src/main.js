@@ -83,6 +83,12 @@ const scene = new SceneManager({
   viewport,
 });
 scene.registerGames(GAMES);
+// A new scene changes what the camera sees on the wall: let the motion engine
+// settle and recapture its background instead of reading the change as motion.
+scene.onLoad = () => motion.noteSceneChange();
+
+// Dev-only console handle: window.__wiggle.motion.signal etc.
+if (import.meta.env && import.meta.env.DEV) window.__wiggle = { motion, scene, settings };
 
 let preview = null;
 let navArrows = null;
@@ -92,6 +98,24 @@ let calibrationView = null;
 // Post-calibration "check" overlay: projector-space grid + forced blue shadow.
 const CHECK_SECONDS = 10;
 let checkUntil = 0;
+
+let toastEl = null;
+let toastTimer = null;
+function toast(text) {
+  if (!toastEl) {
+    toastEl = document.createElement('div');
+    toastEl.className = 'toast';
+    document.body.appendChild(toastEl);
+  }
+  toastEl.textContent = text;
+  toastEl.classList.add('show');
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove('show'), 1600);
+}
+
+function recaptureBackground() {
+  toast(motion.captureBackground() ? 'Background captured' : 'Camera not ready');
+}
 
 function openCalibration() {
   if (!calibrationView || calibrationView.isOpen) return;
@@ -261,6 +285,10 @@ function boot() {
     } else if (e.key === 'c' || e.key === 'C') {
       e.preventDefault();
       openCalibration();
+    } else if (e.key === 'b' || e.key === 'B') {
+      if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+      e.preventDefault();
+      recaptureBackground();
     } else if (e.key === 'Escape' && settingsPanel.open) {
       settingsPanel.close();
     }

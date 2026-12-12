@@ -1,6 +1,10 @@
-// backgroundManager.js — holds a captured reference frame used for background
-// subtraction. Stored as grayscale Uint8 of size (width × height). Persists
-// across reloads via localStorage (base64 encoded; ~16 KB for 128×96).
+// backgroundManager.js — holds the reference frame used for background
+// subtraction.
+//   frame — Uint8 greyscale snapshot from the last capture. Persists across
+//           reloads via localStorage (base64 encoded; ~16 KB for 128×96).
+//   model — Float32 working copy the motion engine diffs against and slowly
+//           updates every sample (adaptive background). Re-seeded from
+//           `frame` on every capture / load.
 
 const STORAGE_KEY = 'wiggle.bgframe.v1';
 
@@ -10,6 +14,7 @@ export class BackgroundManager {
     this.height = height;
     this.size = width * height;
     this.frame = null; // Uint8ClampedArray of grayscale pixels, or null
+    this.model = null; // Float32Array adaptive background, or null
     this.capturedAt = null;
     this._load();
   }
@@ -22,12 +27,31 @@ export class BackgroundManager {
       const o = i * 4;
       this.frame[i] = (data[o] + data[o + 1] + data[o + 2]) * 0.3333;
     }
+    this._seedModel();
     this.capturedAt = Date.now();
     this._save();
   }
 
+  /** Capture from an already-computed greyscale buffer (length width×height). */
+  captureGray(gray) {
+    if (!this.frame) this.frame = new Uint8ClampedArray(this.size);
+    if (!this.model) this.model = new Float32Array(this.size);
+    for (let i = 0; i < this.size; i++) {
+      this.frame[i] = gray[i];
+      this.model[i] = gray[i];
+    }
+    this.capturedAt = Date.now();
+    this._save();
+  }
+
+  _seedModel() {
+    if (!this.model) this.model = new Float32Array(this.size);
+    for (let i = 0; i < this.size; i++) this.model[i] = this.frame[i];
+  }
+
   reset() {
     this.frame = null;
+    this.model = null;
     this.capturedAt = null;
     try { localStorage.removeItem(STORAGE_KEY); } catch {}
   }
@@ -37,16 +61,17 @@ export class BackgroundManager {
   }
 
   /**
-   * Render the saved background into the given 2D context (at sample resolution).
-   * Returns true if drawn, false if no background captured.
+   * Render the current (adaptive) background into the given 2D context (at
+   * sample resolution). Returns true if drawn, false if no background captured.
    */
   drawInto(ctx) {
     if (!this.frame) return false;
+    const src = this.model || this.frame;
     const imageData = ctx.getImageData(0, 0, this.width, this.height);
     const data = imageData.data;
     for (let i = 0; i < this.size; i++) {
       const o = i * 4;
-      const v = this.frame[i];
+      const v = src[i];
       data[o] = v;
       data[o + 1] = v;
       data[o + 2] = v;
@@ -78,6 +103,7 @@ export class BackgroundManager {
       if (bin.length !== this.size) return;
       this.frame = new Uint8ClampedArray(this.size);
       for (let i = 0; i < this.size; i++) this.frame[i] = bin.charCodeAt(i);
+      this._seedModel();
       this.capturedAt = parsed.t || null;
     } catch (e) {
       console.warn('[bg] load failed', e);

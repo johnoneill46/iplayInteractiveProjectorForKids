@@ -31,6 +31,17 @@ const GRID_W = 16;
 const GRID_H = 12;
 const BLOB_MARGIN = 0.05; // blobs mapped this far outside the projection are still kept
 
+// Adaptive background
+const GAIN_MIN = 0.7;               // brightness normalisation clamp
+const GAIN_MAX = 1.4;
+const DILATE_R = 2;                 // px around active pixels treated as "someone is here"
+const FAST_LEARN = 0.3;             // learn rate after a light change / scene switch
+const LIGHT_CHANGE_SETTLE_MS = 500;
+const SCENE_SETTLE_MS = 1200;       // after a scene switch: no blobs, fast learning
+const RECAPTURE_RETRY_MS = 400;
+const RECAPTURE_GIVE_UP_MS = 8000;
+const QUIET_FRACTION = 0.015;       // <1.5% of the picture changing frame-to-frame = quiet
+
 export class MotionEngine {
   constructor() {
     this.sampleRate = settings.get('sampleRate');
@@ -85,6 +96,16 @@ export class MotionEngine {
     this.mask = new Uint8Array(SAMPLE_W * SAMPLE_H);
     this._visited = new Uint8Array(SAMPLE_W * SAMPLE_H);
     this._bfs = new Int32Array(SAMPLE_W * SAMPLE_H);
+
+    // Adaptive-background buffers (allocated once; the sample loop never allocates).
+    this._gray = new Float32Array(SAMPLE_W * SAMPLE_H);
+    this._prevGray = new Float32Array(SAMPLE_W * SAMPLE_H);
+    this._zone = new Uint8Array(SAMPLE_W * SAMPLE_H);       // dilated mask
+    this._dilateTmp = new Uint8Array(SAMPLE_W * SAMPLE_H);
+    this._settleUntil = 0;
+    this._recaptureAt = 0;
+    this._recaptureDeadline = 0;
+    this.stats = { gain: 1, activeFrac: 0, settling: false, lastRecapture: 0 };
 
     this._maxPoints = 8;
     this._points = new Array(this._maxPoints);
@@ -157,6 +178,7 @@ export class MotionEngine {
     await this._waitForVideo(2500);
     this._running = true;
     this._ready = true;
+    if (!this.background.isCaptured()) this.scheduleRecapture(1500);
     this._tick();
 
     // Labels are only available once permission is granted, so pick the
@@ -274,6 +296,7 @@ export class MotionEngine {
     // The old background belongs to a different camera.
     this.background.reset();
     this._prevBlobs.length = 0;
+    this.scheduleRecapture(1500);
     this._ready = true;
     this._emitCamerasChanged();
   }
@@ -326,10 +349,34 @@ export class MotionEngine {
     this._drawTransformedFrame();
     const img = this.ctx.getImageData(0, 0, SAMPLE_W, SAMPLE_H);
     this.background.capture(img);
+    this._recaptureAt = 0;
+    this._settleUntil = 0;
+    this._prevBlobs.length = 0;
     return true;
   }
 
   resetBackground() { this.background.reset(); }
+
+  /**
+   * Recapture the background once the picture is quiet, starting after
+   * `delayMs`. Keeps retrying for a few seconds, then gives up (the slow
+   * learning still tracks the scene).
+   */
+  scheduleRecapture(delayMs = SCENE_SETTLE_MS) {
+    const now = performance.now();
+    this._recaptureAt = now + delayMs;
+    this._recaptureDeadline = now + delayMs + RECAPTURE_GIVE_UP_MS;
+  }
+
+  /**
+   * Call after the projected scene changes. Suppresses blobs and learns fast
+   * for ~1.2 s so the new picture doesn't read as motion, then (if
+   * autoRecaptureOnSceneChange) recaptures the background when quiet.
+   */
+  noteSceneChange() {
+    this._settleUntil = performance.now() + SCENE_SETTLE_MS;
+    if (settings.get('autoRecaptureOnSceneChange')) this.scheduleRecapture(SCENE_SETTLE_MS);
+  }
 
   /** Returns the mask canvas (for debug preview). */
   getMaskCanvas() { return this.maskCanvas; }
@@ -379,32 +426,66 @@ export class MotionEngine {
     const img = this.ctx.getImageData(0, 0, SAMPLE_W, SAMPLE_H);
     const data = img.data;
     const len = SAMPLE_W * SAMPLE_H;
+    const now = performance.now();
 
-    // Build motion mask.
     const threshold = settings.get('motionThreshold');
-    const useBg = settings.get('useBackgroundSubtraction') && this.background.isCaptured();
+    const bg = this.background;
+    const useBg = settings.get('useBackgroundSubtraction') && bg.isCaptured();
     const darkness = Math.max(20, 140 - settings.get('darknessThreshold') * 0.6); // fallback mode
 
+    const gray = this._gray;
+    const prev = this._prevGray;
+    const zone = this._zone;
+    const lut = this._pixelToCell;
+
+    // 1) Greyscale + frame-to-frame change (used to decide when the scene is
+    //    quiet enough to recapture the background).
+    let frameChanged = 0;
+    for (let i = 0; i < len; i++) {
+      const o = i * 4;
+      const g = (data[o] + data[o + 1] + data[o + 2]) * 0.3333;
+      const fd = g - prev[i];
+      if (lut[i] >= 0 && (fd > threshold || fd < -threshold)) frameChanged++;
+      prev[i] = g;
+      gray[i] = g;
+    }
+
+    // 2) Brightness normalisation: scale the frame so its mean matches the
+    //    background's over pixels nobody is standing in. Absorbs webcam
+    //    auto-exposure drift.
+    let gain = 1;
+    if (useBg) {
+      const model = bg.model;
+      let sf = 0, sb = 0, n = 0;
+      for (let i = 0; i < len; i += 3) {
+        if (zone[i]) continue;
+        sf += gray[i]; sb += model[i]; n++;
+      }
+      if (n > 64 && sf > n) {
+        gain = sb / sf;
+        gain = gain < GAIN_MIN ? GAIN_MIN : gain > GAIN_MAX ? GAIN_MAX : gain;
+      }
+    }
+    this.stats.gain = gain;
+
+    // 3) Motion mask + projector-space accumulation. grid / level / centroid
+    //    are in PROJECTOR space: each active pixel is routed through the
+    //    calibration LUT; pixels outside the projection are ignored (but stay
+    //    in the mask for blob detection).
     let totalActive = 0;
     let sumX = 0, sumY = 0;
     const cellAccum = this._cellAccum;
     for (let i = 0; i < cellAccum.length; i++) cellAccum[i] = 0;
-    const lut = this._pixelToCell;
     const mapX = this._pixMapX;
     const mapY = this._pixMapY;
-
-    // grid / level / centroid are in PROJECTOR space: each active pixel is
-    // routed through the calibration LUT; pixels outside the projection are
-    // ignored (but stay in the mask for blob detection).
+    const model = useBg ? bg.model : null;
     for (let i = 0; i < len; i++) {
-      const o = i * 4;
-      const gray = (data[o] + data[o + 1] + data[o + 2]) * 0.3333;
       let active = 0;
-      if (useBg) {
-        const diff = gray - this.background.frame[i];
+      if (model) {
+        const diff = gray[i] * gain - model[i];
         if ((diff < -threshold) || (diff > threshold)) active = 1;
       } else {
-        if (gray < darkness) active = 1;
+        if (gray[i] < darkness) active = 1;
       }
       this.mask[i] = active;
       if (active) {
@@ -418,6 +499,45 @@ export class MotionEngine {
       }
     }
 
+    // 4) Light-change guard: a big fraction of the picture flipping at once is
+    //    lighting / exposure / the projector changing scene, not a child.
+    const proj = this._projPixels;
+    const activeFrac = proj > 0 ? totalActive / proj : 0;
+    const lightChange = useBg && proj > 0 && activeFrac > settings.get('lightChangeFraction');
+    if (lightChange) this._settleUntil = Math.max(this._settleUntil, now + LIGHT_CHANGE_SETTLE_MS);
+    const settling = now < this._settleUntil;
+    const suppress = lightChange || settling;
+    this.stats.activeFrac = activeFrac;
+    this.stats.settling = suppress;
+
+    // 5) Learn: dilate the mask by a couple of pixels, then blend the frame
+    //    into the background — quickly where nobody is, very slowly where
+    //    someone is (so a child standing still is absorbed after ~30 s).
+    this._dilateMask();
+    if (model) {
+      const aOut = suppress ? FAST_LEARN : settings.get('bgLearnRate');
+      const aIn = suppress ? FAST_LEARN : settings.get('bgLearnInBlobs');
+      for (let i = 0; i < len; i++) {
+        const a = zone[i] ? aIn : aOut;
+        if (a > 0) model[i] += a * (gray[i] * gain - model[i]);
+      }
+    }
+
+    // 6) Scheduled recapture (after a scene switch, camera change, start-up):
+    //    only once the picture is quiet frame-to-frame.
+    if (this._recaptureAt && now >= this._recaptureAt) {
+      const quiet = proj > 0 ? frameChanged < proj * QUIET_FRACTION : frameChanged < len * QUIET_FRACTION;
+      if (quiet) {
+        bg.captureGray(gray);
+        this._recaptureAt = 0;
+        this.stats.lastRecapture = Date.now();
+      } else if (now > this._recaptureDeadline) {
+        this._recaptureAt = 0; // give up; slow learning keeps tracking the scene
+      } else {
+        this._recaptureAt = now + RECAPTURE_RETRY_MS;
+      }
+    }
+
     // Fill mask canvas (visible blue pixels for debug preview).
     const showMask = settings.get('showMaskPreview');
     if (showMask) {
@@ -426,6 +546,7 @@ export class MotionEngine {
       for (let i = 0; i < len; i++) {
         const o = i * 4;
         if (this.mask[i]) { md[o] = 110; md[o+1] = 200; md[o+2] = 255; md[o+3] = 220; }
+        else if (lut[i] < 0) { md[o] = 40; md[o+1] = 0; md[o+2] = 0; md[o+3] = 160; }
         else { md[o] = 0; md[o+1] = 0; md[o+2] = 0; md[o+3] = 60; }
       }
       this.maskCtx.putImageData(maskImg, 0, 0);
@@ -434,12 +555,12 @@ export class MotionEngine {
     // Normalize grid intensities by how many camera pixels feed each cell.
     const cellNorm = this._cellNorm;
     for (let i = 0; i < cellAccum.length; i++) {
-      this.grid[i] = Math.min(1, cellAccum[i] * cellNorm[i] * 1.4);
+      this.grid[i] = suppress ? 0 : Math.min(1, cellAccum[i] * cellNorm[i] * 1.4);
     }
 
-    const level = this._projPixels > 0 ? Math.min(1, totalActive / (this._projPixels * 0.18)) : 0;
+    const level = suppress || proj === 0 ? 0 : Math.min(1, totalActive / (proj * 0.18));
     let cx = 0.5, cy = 0.5;
-    if (totalActive > 30) {
+    if (!suppress && totalActive > 30) {
       cx = sumX / totalActive;
       cy = sumY / totalActive;
     }
@@ -456,8 +577,38 @@ export class MotionEngine {
     this.signal.delta.x = dx * 6;
     this.signal.delta.y = dy * 6;
 
-    // Find blobs via connected-component flood fill.
-    this._findBlobs();
+    // Find blobs via connected-component flood fill (none while settling).
+    if (suppress) {
+      for (let i = 0; i < this._maxPoints; i++) this._points[i].alive = false;
+      this._prevBlobs.length = 0;
+    } else {
+      this._findBlobs();
+    }
+  }
+
+  /** zone = mask dilated by DILATE_R px (separable box max), allocation-free. */
+  _dilateMask() {
+    const w = SAMPLE_W, h = SAMPLE_H, R = DILATE_R;
+    const mask = this.mask, tmp = this._dilateTmp, zone = this._zone;
+    for (let y = 0; y < h; y++) {
+      const row = y * w;
+      for (let x = 0; x < w; x++) {
+        let v = 0;
+        const x0 = x - R < 0 ? 0 : x - R;
+        const x1 = x + R >= w ? w - 1 : x + R;
+        for (let k = x0; k <= x1; k++) if (mask[row + k]) { v = 1; break; }
+        tmp[row + x] = v;
+      }
+    }
+    for (let y = 0; y < h; y++) {
+      const y0 = y - R < 0 ? 0 : y - R;
+      const y1 = y + R >= h ? h - 1 : y + R;
+      for (let x = 0; x < w; x++) {
+        let v = 0;
+        for (let k = y0; k <= y1; k++) if (tmp[k * w + x]) { v = 1; break; }
+        zone[y * w + x] = v;
+      }
+    }
   }
 
   _findBlobs() {
