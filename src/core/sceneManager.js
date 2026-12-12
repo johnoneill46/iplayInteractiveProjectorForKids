@@ -15,6 +15,7 @@ export class SceneManager {
     this.factories = [];
     this.index = 0;
     this.onLoad = null; // optional (index, Factory) callback after a scene loads
+    this.kidsMode = false; // passed to games: no scores / timers / round ends wanted
   }
 
   registerGames(factories) {
@@ -72,6 +73,7 @@ export class SceneManager {
       ripples: this.ripples,
       three: this.three,
       viewport: this.viewport,
+      kidsMode: this.kidsMode,
     });
 
     game.init && game.init();

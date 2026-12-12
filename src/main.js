@@ -85,7 +85,11 @@ const scene = new SceneManager({
 scene.registerGames(GAMES);
 // A new scene changes what the camera sees on the wall: let the motion engine
 // settle and recapture its background instead of reading the change as motion.
-scene.onLoad = () => motion.noteSceneChange();
+scene.onLoad = () => {
+  motion.noteSceneChange();
+  sceneStartedAt = performance.now();
+};
+let sceneStartedAt = performance.now();
 
 // Dev-only console handle: window.__wiggle.motion.signal etc.
 if (import.meta.env && import.meta.env.DEV) window.__wiggle = { motion, scene, settings };
@@ -113,6 +117,61 @@ function toast(text) {
   toastTimer = setTimeout(() => toastEl.classList.remove('show'), 1600);
 }
 
+// ---------- Kids mode + scene playlist ----------
+
+const KIDS_CHOSEN_KEY = 'wiggle.kidsModeChosen'; // set once kids mode has ever been toggled
+
+function kidsModeOn() { return !!settings.get('kidsMode'); }
+
+/** Scene indices that ←/→, 1–9 and auto-cycle move through. */
+function playlist() {
+  const all = GAMES.map((_, i) => i);
+  if (!kidsModeOn()) return all;
+  const list = [];
+  for (const title of settings.get('kidsScenes') || []) {
+    const i = GAMES.findIndex(G => G.title === title);
+    if (i >= 0 && !list.includes(i)) list.push(i);
+  }
+  return list.length ? list : all;
+}
+
+function loadScene(idx, direction = null) {
+  scene.kidsMode = kidsModeOn();
+  scene.load(idx, direction);
+  // Force a full resize after every scene switch so the new game sees current dims.
+  resizeCanvas();
+}
+
+function stepScene(delta) {
+  const list = playlist();
+  const pos = list.indexOf(scene.index);
+  const next = pos === -1 ? (delta > 0 ? 0 : list.length - 1) : (pos + delta + list.length) % list.length;
+  loadScene(list[next], delta > 0 ? 'right' : 'left');
+}
+
+function jumpToScene(n) {
+  const list = playlist();
+  if (n >= 0 && n < list.length) loadScene(list[n]);
+}
+
+function applyKidsMode({ reload = false } = {}) {
+  const on = kidsModeOn();
+  document.body.classList.toggle('kids-mode', on);
+  audio.setVolume(on ? settings.get('kidsVolume') : 1);
+  if (!booted) return;
+  const list = playlist();
+  if (!list.includes(scene.index)) loadScene(list[0]);
+  else if (reload && scene.kidsMode !== on) loadScene(scene.index); // games read kidsMode at init
+}
+
+function toggleFullscreen() {
+  if (document.fullscreenElement) {
+    if (document.exitFullscreen) document.exitFullscreen().catch(() => {});
+  } else if (document.documentElement.requestFullscreen) {
+    document.documentElement.requestFullscreen().catch(() => toast('Full screen was blocked'));
+  }
+}
+
 function recaptureBackground() {
   toast(motion.captureBackground() ? 'Background captured' : 'Camera not ready');
 }
@@ -125,6 +184,14 @@ function openCalibration() {
 
 function onCalibrationSaved(corners) {
   motion.calibrator.setCorners(corners);
+  // Kids mode defaults to on once the wall is calibrated (unless it was ever
+  // switched explicitly, in which case that choice sticks).
+  let chosen = null;
+  try { chosen = localStorage.getItem(KIDS_CHOSEN_KEY); } catch {}
+  if (!chosen && !kidsModeOn()) {
+    settings.set('kidsMode', true);
+    toast('Kids mode on — press K to toggle');
+  }
   // Show the check grid straight away so it is part of the captured background,
   // capture the background a second later, then keep the check up for 10 s.
   checkUntil = performance.now() + 1000 + CHECK_SECONDS * 1000;
@@ -181,9 +248,10 @@ async function startApp() {
 }
 
 let booted = false;
+let bootStarted = false;
 function boot() {
-  if (booted) return;
-  booted = true;
+  if (bootStarted) return;
+  bootStarted = true;
 
   preview = new CameraPreview({
     wrap: previewWrap,
@@ -201,6 +269,7 @@ function boot() {
     motion,
     audio,
     onCalibrate: openCalibration,
+    sceneTitles: GAMES.map(G => G.title),
   });
 
   calibrationView = new CalibrationView({
@@ -213,25 +282,35 @@ function boot() {
   settings.subscribe((key) => {
     if (key === 'sound' || key === '*') audio.setMuted(!settings.get('sound'));
     if (key === 'showCamera' || key === '*') applyShowCamera();
+    if (key === 'kidsMode') { try { localStorage.setItem(KIDS_CHOSEN_KEY, '1'); } catch {} }
+    if (key === '*') { try { localStorage.removeItem(KIDS_CHOSEN_KEY); } catch {} }
+    if (key === 'kidsMode' || key === '*') applyKidsMode({ reload: true });
+    if (key === 'kidsScenes' || key === 'kidsVolume') applyKidsMode();
+    if (key === 'autoCycle') sceneStartedAt = performance.now();
   });
 
   navArrows = new NavArrows({
     leftEl: navLeft,
     rightEl: navRight,
     motion,
-    // Force a full resize after every scene switch — guarantees the new game
-    // sees current canvas dimensions and transforms.
-    onPrev: () => { scene.prev(); resizeCanvas(); },
-    onNext: () => { scene.next(); resizeCanvas(); },
+    onPrev: () => stepScene(-1),
+    onNext: () => stepScene(1),
   });
 
-  // Load first game, then force a full resize so the new game sees current dims.
-  scene.load(0);
-  resizeCanvas();
+  // Load first game (first of the kids playlist when in kids mode).
+  applyKidsMode(); // body class + volume (no scene loaded yet)
+  booted = true;
+  loadScene(playlist()[0]);
 
   // Start render loop. Per-frame errors in one game must not freeze the loop —
   // log and keep going so the user can still navigate to a different scene.
   loop.start((dt, t, fps) => {
+    // Auto-cycle scenes every N minutes (A key).
+    if (settings.get('autoCycle') && !calibrationView.isOpen &&
+        performance.now() - sceneStartedAt > settings.get('autoCycleMinutes') * 60000) {
+      stepScene(1);
+    }
+
     // Defensive size check — guaranteed to keep the canvas at the right size
     // even when ResizeObserver / window.resize miss an event (devtools toggling,
     // mobile address-bar collapsing, DPR change, etc.).
@@ -276,23 +355,9 @@ function boot() {
     ro.observe(canvas);
   }
 
-  // S key — settings panel
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 's' || e.key === 'S') {
-      if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
-      e.preventDefault();
-      settingsPanel.toggle();
-    } else if (e.key === 'c' || e.key === 'C') {
-      e.preventDefault();
-      openCalibration();
-    } else if (e.key === 'b' || e.key === 'B') {
-      if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
-      e.preventDefault();
-      recaptureBackground();
-    } else if (e.key === 'Escape' && settingsPanel.open) {
-      settingsPanel.close();
-    }
-  });
+  // Keyboard — the grown-up at the Mac drives everything from here.
+  document.addEventListener('keydown', onKey);
+  if (import.meta.env && import.meta.env.DEV) installDevMouseInput();
 
   // Long-press top-centre as an alternative way to open settings (mobile).
   let settingsTimer = null;
@@ -309,6 +374,81 @@ function boot() {
     motion.stop();
     loop.stop();
   });
+}
+
+function isTextEntry(el) {
+  if (!el) return false;
+  if (el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') return true;
+  return el.tagName === 'INPUT' && !/^(range|checkbox|radio|button)$/.test(el.type);
+}
+
+function onKey(e) {
+  if (e.metaKey || e.ctrlKey || e.altKey) return; // leave browser shortcuts alone
+  if (calibrationView && calibrationView.isOpen) return; // it handles its own keys
+  const k = e.key;
+  if (k === 'Escape') {
+    if (settingsPanel.open) settingsPanel.close();
+    return;
+  }
+  if (isTextEntry(e.target)) return;
+  const panelOpen = settingsPanel.open; // arrows/digits belong to the panel's controls then
+
+  switch (k.length === 1 ? k.toLowerCase() : k) {
+    case 's':
+      settingsPanel.toggle();
+      break;
+    case 'c':
+      openCalibration();
+      break;
+    case 'b':
+      recaptureBackground();
+      break;
+    case 'k':
+      settings.set('kidsMode', !kidsModeOn());
+      toast(kidsModeOn() ? 'Kids mode on' : 'Kids mode off');
+      break;
+    case 'f':
+      toggleFullscreen();
+      break;
+    case 'a':
+      settings.set('autoCycle', !settings.get('autoCycle'));
+      toast(settings.get('autoCycle') ? `Auto-cycle every ${settings.get('autoCycleMinutes')} min` : 'Auto-cycle off');
+      break;
+    case 'ArrowRight':
+      if (panelOpen) return;
+      stepScene(1);
+      break;
+    case 'ArrowLeft':
+      if (panelOpen) return;
+      stepScene(-1);
+      break;
+    default:
+      if (!panelOpen && k >= '1' && k <= '9' && k.length === 1) {
+        jumpToScene(Number(k) - 1);
+        break;
+      }
+      return;
+  }
+  e.preventDefault();
+}
+
+// Dev only: hold Shift and the mouse position becomes a detection point in
+// projector space, so scenes can be tested without standing at the wall.
+function installDevMouseInput() {
+  let mx = -1, my = -1;
+  const update = (shift) => {
+    const blocked = (calibrationView && calibrationView.isOpen) || (settingsPanel && settingsPanel.open);
+    if (shift && mx >= 0 && !blocked) {
+      const r = canvas.getBoundingClientRect();
+      motion.setSyntheticPoint((mx - r.left) / r.width, (my - r.top) / r.height);
+    } else {
+      motion.clearSyntheticPoint();
+    }
+  };
+  window.addEventListener('mousemove', (e) => { mx = e.clientX; my = e.clientY; update(e.shiftKey); });
+  window.addEventListener('keydown', (e) => { if (e.key === 'Shift') update(true); });
+  window.addEventListener('keyup', (e) => { if (e.key === 'Shift') update(false); });
+  window.addEventListener('blur', () => update(false));
 }
 
 function onVisibility() {
@@ -336,5 +476,17 @@ splashGrant.addEventListener('click', startApp);
 
 // Allow the user to start by pressing Enter on the splash, too.
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && !splash.hidden) startApp();
+  if (e.key === 'Enter' && !splash.hidden && !splashGrant.disabled) startApp();
 });
+
+// Wall projector: if camera permission was already granted, skip the splash so
+// a reload goes straight back to the scene. Audio needs a user gesture, so it
+// resumes on the first key / click.
+const resumeAudio = () => { audio.ensure(); audio.resume(); };
+document.addEventListener('keydown', resumeAudio);
+document.addEventListener('pointerdown', resumeAudio);
+if (navigator.permissions && navigator.permissions.query) {
+  navigator.permissions.query({ name: 'camera' })
+    .then((st) => { if (st.state === 'granted' && !splash.hidden && !splashGrant.disabled) startApp(); })
+    .catch(() => {});
+}

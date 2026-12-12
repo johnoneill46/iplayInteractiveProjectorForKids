@@ -550,7 +550,8 @@ body {
   padding: 6px 8px;
   font-size: 13px;
 }
-.settings-row .help {
+.settings-row .help,
+.settings-section > .help {
   font-size: 11px;
   opacity: 0.55;
   margin-top: 4px;
@@ -661,4 +662,27 @@ body {
 .toast.show {
   opacity: 1;
   transform: translateX(-50%) translateY(0);
+}
+
+/* ---------- Kids mode: nothing on screen but the scene ---------- */
+body.kids-mode #game-title,
+body.kids-mode #game-label,
+body.kids-mode #hud,
+body.kids-mode .nav-arrow,
+body.kids-mode #preview-wrap,
+body.kids-mode #preview-toggle-zone,
+body.kids-mode #settings-zone {
+  display: none !important;
+}
+body.kids-mode,
+body.kids-mode #stage,
+body.kids-mode #stage * {
+  cursor: none !important;
+}
+
+.scene-checks {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 2px 12px;
+  margin: 4px 0;
 }

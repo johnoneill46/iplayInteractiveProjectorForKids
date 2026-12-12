@@ -14,7 +14,8 @@
 import { settings } from '../core/settings.js';
 
 export class SettingsPanel {
-  constructor({ container, motion, audio, onCalibrate }) {
+  constructor({ container, motion, audio, onCalibrate, sceneTitles = [] }) {
+    this.sceneTitles = sceneTitles;
     this.container = container;
     this.motion = motion;
     this.audio = audio;
@@ -82,7 +83,7 @@ export class SettingsPanel {
           </section>
         </div>
         <div class="settings-footer">
-          <span class="settings-hint">Press <kbd>S</kbd> to toggle</span>
+          <span class="settings-hint"><kbd>S</kbd> settings · <kbd>C</kbd> calibrate · <kbd>B</kbd> background · <kbd>K</kbd> kids · <kbd>F</kbd> full screen · <kbd>A</kbd> auto-cycle · <kbd>←</kbd><kbd>→</kbd> <kbd>1</kbd>–<kbd>9</kbd> scenes</span>
           <button class="settings-reset-btn" type="button" data-act="reset-all">Reset all settings</button>
         </div>
       </div>
@@ -95,8 +96,8 @@ export class SettingsPanel {
     for (const p of settings.params()) {
       (grouped[p.kind] || (grouped[p.kind] = [])).push(p);
     }
-    const order = ['camera', 'detection', 'background', 'interaction', 'shadow', 'display'];
-    const labels = { camera: 'Camera', detection: 'Detection', background: 'Adaptive background', interaction: 'Interaction', shadow: 'Blue shadow', display: 'Display' };
+    const order = ['kids', 'camera', 'detection', 'background', 'interaction', 'shadow', 'display'];
+    const labels = { kids: 'Kids mode & scenes', camera: 'Camera', detection: 'Detection', background: 'Adaptive background', interaction: 'Interaction', shadow: 'Blue shadow', display: 'Display' };
     for (const kind of order) {
       const items = grouped[kind];
       if (!items) continue;
@@ -143,13 +144,40 @@ export class SettingsPanel {
 
     this._renderCornerControls();
     this._refreshBgStatus();
+    // Keep controls in sync with keyboard shortcuts (K, A, …) while open.
+    settings.subscribe(() => { if (this.open) this._refreshControls(); });
   }
 
   _buildControl(param) {
     const row = document.createElement('div');
     row.className = 'settings-row';
     const val = settings.get(param.key);
-    if (param.type === 'camera') {
+    if (param.type === 'scenes') {
+      row.innerHTML = `
+        <div class="row-head"><span class="label">${param.label}</span></div>
+        <div class="scene-checks" data-scenes="${param.key}"></div>
+        ${param.help ? `<div class="help">${param.help}</div>` : ''}
+      `;
+      const host = row.querySelector('.scene-checks');
+      for (const title of this.sceneTitles) {
+        const label = document.createElement('label');
+        label.className = 'bool-row';
+        const input = document.createElement('input');
+        input.type = 'checkbox';
+        input.dataset.scene = title;
+        input.checked = Array.isArray(val) && val.includes(title);
+        const span = document.createElement('span');
+        span.className = 'label';
+        span.textContent = title;
+        label.append(input, span);
+        host.appendChild(label);
+        input.addEventListener('change', () => {
+          const cur = (settings.get(param.key) || []).filter(t => t !== title);
+          if (input.checked) cur.push(title);
+          settings.set(param.key, cur);
+        });
+      }
+    } else if (param.type === 'camera') {
       row.innerHTML = `
         <div class="row-head"><span class="label">${param.label}</span><span class="value" data-camera-active></span></div>
         <select class="settings-select" data-key="${param.key}"></select>
@@ -252,6 +280,8 @@ export class SettingsPanel {
 
   _refreshControls() {
     this._renderCameraOptions();
+    const scenes = settings.get('kidsScenes') || [];
+    this.el.querySelectorAll('input[data-scene]').forEach(i => { i.checked = scenes.includes(i.dataset.scene); });
     for (const param of settings.params()) {
       const input = this.el.querySelector(`input[data-key="${param.key}"]`);
       if (!input) continue;
@@ -285,6 +315,7 @@ export class SettingsPanel {
     this.el.hidden = false;
     this._refreshBgStatus();
     this._renderCornerControls(); // calibration may have changed via click-to-calibrate
+    this._refreshControls();
     this._startPreview();
   }
   close() {

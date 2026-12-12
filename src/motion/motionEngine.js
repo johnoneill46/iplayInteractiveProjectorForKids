@@ -41,6 +41,7 @@ const SCENE_SETTLE_MS = 1200;       // after a scene switch: no blobs, fast lear
 const RECAPTURE_RETRY_MS = 400;
 const RECAPTURE_GIVE_UP_MS = 8000;
 const QUIET_FRACTION = 0.015;       // <1.5% of the picture changing frame-to-frame = quiet
+const SYNTHETIC_ID = 9999;          // id of the dev mouse point
 
 export class MotionEngine {
   constructor() {
@@ -106,6 +107,9 @@ export class MotionEngine {
     this._recaptureAt = 0;
     this._recaptureDeadline = 0;
     this.stats = { gain: 1, activeFrac: 0, settling: false, lastRecapture: 0 };
+
+    // Dev mouse input (Shift + mouse): a synthetic projector-space point.
+    this._synth = { active: false, x: 0.5, y: 0.5 };
 
     this._maxPoints = 8;
     this._points = new Array(this._maxPoints);
@@ -584,6 +588,52 @@ export class MotionEngine {
     } else {
       this._findBlobs();
     }
+
+    if (this._synth.active) this._injectSynthetic(now * 0.001);
+  }
+
+  /** Dev input: make (x, y) in projector space behave like a detected child. */
+  setSyntheticPoint(x, y) {
+    this._synth.active = true;
+    this._synth.x = x < 0 ? 0 : x > 1 ? 1 : x;
+    this._synth.y = y < 0 ? 0 : y > 1 ? 1 : y;
+  }
+
+  clearSyntheticPoint() { this._synth.active = false; }
+
+  _injectSynthetic(nowSec) {
+    const { x, y } = this._synth;
+    // Stamp the grid so getMotionAt()-driven scenes react too.
+    const r = 0.07;
+    for (let gy = 0; gy < GRID_H; gy++) {
+      for (let gx = 0; gx < GRID_W; gx++) {
+        const dx = (gx + 0.5) / GRID_W - x;
+        const dy = (gy + 0.5) / GRID_H - y;
+        const d = Math.sqrt(dx * dx + dy * dy);
+        if (d < r) {
+          const v = 1 - d / r;
+          const i = gy * GRID_W + gx;
+          if (this.grid[i] < v) this.grid[i] = v;
+        }
+      }
+    }
+    if (this.signal.level < 0.15) this.signal.level = 0.15;
+
+    // Take the first free point slot (or the last one).
+    let slot = this._maxPoints - 1;
+    for (let i = 0; i < this._maxPoints; i++) if (!this._points[i].alive) { slot = i; break; }
+    const p = this._points[slot];
+    p.alive = true;
+    p.id = SYNTHETIC_ID;
+    p.x = p._smX = p.rawX = x;
+    p.y = p._smY = p.rawY = y;
+    p.bx0 = x - 0.04; p.by0 = y - 0.05; p.bx1 = x + 0.04; p.by1 = y + 0.05;
+    p.size = 0.012;
+    p.cells = 150;
+    p.aspect = 0.8;
+    p.compactness = 0.7;
+    p.intensity = 0.4;
+    p.timestamp = nowSec;
   }
 
   /** zone = mask dilated by DILATE_R px (separable box max), allocation-free. */

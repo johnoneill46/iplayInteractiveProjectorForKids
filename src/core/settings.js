@@ -47,6 +47,13 @@ export const DEFAULTS = {
   shadowColor: '#5cc8ff',
   shadowUseBlobSize: true,
 
+  // ---- Kids mode / scene control ----
+  kidsMode: false,          // turned on automatically the first time you calibrate
+  kidsScenes: ['Paper Fish', 'Magic Sparkle Trail', 'Paint Splash', 'Snow Field', 'Flower Garden', 'Jungle'],
+  kidsVolume: 0.6,          // fraction of normal volume while in kids mode
+  autoCycle: false,         // A key
+  autoCycleMinutes: 4,
+
   // ---- Display ----
   showDebugOverlay: false,  // draw projector-space grid + points on the stage
   showCalibrationGrid: false,
@@ -92,6 +99,13 @@ const PARAMS = [
   { key: 'shadowOpacity',      label: 'Shadow opacity',    min: 0.1, max: 1.0, step: 0.05, kind: 'shadow' },
   { key: 'shadowFadeSpeed',    label: 'Fade speed',        min: 1,   max: 15,  step: 0.5,  kind: 'shadow' },
   { key: 'shadowUseBlobSize',  label: 'Scale with blob size', kind: 'shadow', type: 'bool' },
+
+  // KIDS MODE
+  { key: 'kidsMode',         label: 'Kids mode (K)', kind: 'kids', type: 'bool', help: 'Hides titles, HUD, arrows, camera preview and the cursor; cycles only the scenes ticked below; caps the volume.' },
+  { key: 'kidsScenes',       label: 'Scenes in kids mode', kind: 'kids', type: 'scenes', help: 'Order = order you ticked them in. Scored / timed games are best left out.' },
+  { key: 'kidsVolume',       label: 'Kids volume', min: 0, max: 1, step: 0.05, kind: 'kids', help: 'Fraction of normal volume while kids mode is on.' },
+  { key: 'autoCycle',        label: 'Auto-cycle scenes (A)', kind: 'kids', type: 'bool' },
+  { key: 'autoCycleMinutes', label: 'Auto-cycle every (min)', min: 1, max: 30, step: 1, kind: 'kids' },
 
   // DISPLAY
   { key: 'showDebugOverlay',    label: 'Debug overlay on stage',     kind: 'display', type: 'bool', help: 'Draws the projector-space activity grid and detection points on the projected picture.' },

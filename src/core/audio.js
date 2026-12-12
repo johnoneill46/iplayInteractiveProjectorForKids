@@ -6,6 +6,16 @@ export class Audio {
     this.ctx = null;
     this.master = null;
     this.muted = false;
+    this.volume = 1; // scale on the normal master level (kids mode caps this)
+  }
+
+  _masterLevel() {
+    return this.muted ? 0 : 0.6 * this.volume;
+  }
+
+  setVolume(v) {
+    this.volume = Math.max(0, Math.min(1, v));
+    if (this.master) this.master.gain.value = this._masterLevel();
   }
 
   enabled() {
@@ -14,7 +24,7 @@ export class Audio {
 
   setMuted(m) {
     this.muted = !!m;
-    if (this.master) this.master.gain.value = this.muted ? 0 : 0.6;
+    if (this.master) this.master.gain.value = this._masterLevel();
   }
 
   resume() {
@@ -30,7 +40,7 @@ export class Audio {
       if (!AC) return;
       this.ctx = new AC();
       this.master = this.ctx.createGain();
-      this.master.gain.value = this.muted ? 0 : 0.6;
+      this.master.gain.value = this._masterLevel();
       this.master.connect(this.ctx.destination);
     } catch {
       this.ctx = null;
