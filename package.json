@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Webcam motion mini-games — 8 playful scenes driven by frame-difference motion detection.",
+  "description": "Webcam motion scenes for a projected wall — 11 playful scenes driven by background subtraction and blob tracking.",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
