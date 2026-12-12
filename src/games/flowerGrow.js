@@ -9,6 +9,7 @@ const PETAL_COLORS = [0xff5d8f, 0xffd56b, 0xa78bff, 0x3dffa1, 0x5cc8ff, 0xff8b6c
 
 export default class FlowerGrow {
   static title = 'Flower Garden';
+  static instrument = 'harp'; // musical touch (see core/musicLayer.js)
   static hud = null;
   static rippleColor = '#ffb6e1';
   static bgColor3D = '#bce97a'; // bright meadow — contrast for dark-head detection

@@ -143,6 +143,64 @@ export class Audio {
     osc.stop(t0 + 0.25);
   }
 
+  /**
+   * Play one musical note. instrument: 'marimba' | 'harp' | 'bell' | 'chime' | 'bubble'.
+   * pan -1..1 (left..right), vel 0..1. Voices are capped so a crowd of
+   * waving children can't pile up hundreds of oscillators.
+   */
+  note(freq, instrument = 'marimba', pan = 0, vel = 0.7) {
+    this.ensure();
+    if (!this.ctx || this.muted) return;
+    if ((this._voices || 0) >= 12) return;
+    const ctx = this.ctx;
+    const t0 = ctx.currentTime;
+    const out = ctx.createGain();
+    out.gain.value = 0.32 * Math.max(0.2, Math.min(1, vel));
+    let dest = this.master;
+    if (ctx.createStereoPanner) {
+      const p = ctx.createStereoPanner();
+      p.pan.value = Math.max(-1, Math.min(1, pan));
+      p.connect(this.master);
+      dest = p;
+    }
+    out.connect(dest);
+
+    // [ratio, level, decay seconds, waveform]
+    const PARTIALS = {
+      marimba: [[1, 1, 0.55, 'sine'], [4, 0.25, 0.12, 'sine']],
+      harp:    [[1, 1, 0.9, 'triangle'], [2, 0.3, 0.4, 'sine']],
+      bell:    [[1, 1, 1.4, 'sine'], [2.76, 0.4, 0.7, 'sine'], [5.4, 0.2, 0.35, 'sine']],
+      chime:   [[1, 1, 1.8, 'sine'], [2, 0.35, 1.0, 'sine'], [3, 0.15, 0.6, 'sine']],
+      bubble:  [[1, 1, 0.22, 'sine']],
+    };
+    const parts = PARTIALS[instrument] || PARTIALS.marimba;
+    let end = t0;
+    for (const [ratio, level, decay, type] of parts) {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = type;
+      const f = freq * ratio;
+      if (instrument === 'bubble') {
+        // Rising "bloop".
+        o.frequency.setValueAtTime(f * 0.55, t0);
+        o.frequency.exponentialRampToValueAtTime(f * 1.25, t0 + 0.14);
+      } else {
+        o.frequency.value = f;
+      }
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(level, t0 + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + decay);
+      o.connect(g).connect(out);
+      o.start(t0);
+      o.stop(t0 + decay + 0.05);
+      if (t0 + decay > end) end = t0 + decay;
+      if (ratio === 1) {
+        this._voices = (this._voices || 0) + 1;
+        o.onended = () => { this._voices--; out.disconnect(); };
+      }
+    }
+  }
+
   blip() {
     this.ensure();
     if (!this.ctx || this.muted) return;

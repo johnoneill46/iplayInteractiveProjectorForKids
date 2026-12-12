@@ -10,6 +10,7 @@ const PALETTE = [
 
 export default class PaintSplash {
   static title = 'Paint Splash';
+  static instrument = 'marimba'; // musical touch (see core/musicLayer.js)
   static hud = null;
   static rippleColor = null;
 

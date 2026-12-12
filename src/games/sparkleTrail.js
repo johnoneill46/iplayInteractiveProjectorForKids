@@ -2,6 +2,7 @@
 
 export default class SparkleTrail {
   static title = 'Magic Sparkle Trail';
+  static instrument = 'chime'; // musical touch (see core/musicLayer.js)
   static hud = null;
   static rippleColor = null; // ripple layer cycles its own hue
 

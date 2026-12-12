@@ -10,6 +10,7 @@ import { settings } from './core/settings.js';
 import { ThreeRenderer } from './core/threeRenderer.js';
 import { DetectionShadowLayer } from './core/detectionShadowLayer.js';
 import { drawProjectorGrid } from './core/debugOverlay.js';
+import { MusicLayer } from './core/musicLayer.js';
 import { SettingsPanel } from './ui/settingsPanel.js';
 import { CameraPreview } from './ui/cameraPreview.js';
 import { NavArrows } from './ui/navArrows.js';
@@ -71,7 +72,9 @@ const hud = new HUD({ titleEl, hudEl, labelEl });
 const ripples = new RippleLayer({ motion, viewport });
 const three = new ThreeRenderer(canvas3d);
 const detectionShadow = new DetectionShadowLayer({ motion, viewport });
+const music = new MusicLayer({ motion, audio });
 const scene = new SceneManager({
+  music,
   canvas,
   ctx,
   motion,
@@ -85,14 +88,15 @@ const scene = new SceneManager({
 scene.registerGames(GAMES);
 // A new scene changes what the camera sees on the wall: let the motion engine
 // settle and recapture its background instead of reading the change as motion.
-scene.onLoad = () => {
+scene.onLoad = (idx, Factory) => {
   motion.noteSceneChange();
+  music.setInstrument(Factory.instrument);
   sceneStartedAt = performance.now();
 };
 let sceneStartedAt = performance.now();
 
 // Dev-only console handle: window.__wiggle.motion.signal etc.
-if (import.meta.env && import.meta.env.DEV) window.__wiggle = { motion, scene, settings };
+if (import.meta.env && import.meta.env.DEV) window.__wiggle = { motion, scene, settings, audio, music };
 
 let preview = null;
 let navArrows = null;
@@ -324,6 +328,7 @@ function boot() {
     try { scene.update(dt, t); } catch (e) { console.error('[wiggle] update err', e); }
     try { ripples.update(dt); } catch (e) { console.error('[wiggle] ripple update err', e); }
     try { detectionShadow.update(dt); } catch (e) { console.error('[wiggle] shadow update err', e); }
+    try { if (!calibrationView.isOpen) music.update(dt); } catch (e) { console.error('[wiggle] music err', e); }
     // 3D pass first (renders behind), then 2D overlay (HUD/particles/ripples)
     try { scene.render3D(); } catch (e) { console.error('[wiggle] 3d err', e); }
     // Clear 2D canvas so the 3D layer behind shows through.

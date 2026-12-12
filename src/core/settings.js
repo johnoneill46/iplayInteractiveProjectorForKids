@@ -51,6 +51,7 @@ export const DEFAULTS = {
   kidsMode: false,          // turned on automatically the first time you calibrate
   kidsScenes: ['Paper Fish', 'Magic Sparkle Trail', 'Paint Splash', 'Snow Field', 'Flower Garden', 'Jungle'],
   kidsVolume: 0.6,          // fraction of normal volume while in kids mode
+  musicalTouch: true,       // every touch plays a note (scale where any notes sound nice together)
   autoCycle: false,         // A key
   autoCycleMinutes: 4,
 
@@ -104,6 +105,7 @@ const PARAMS = [
   { key: 'kidsMode',         label: 'Kids mode (K)', kind: 'kids', type: 'bool', help: 'Hides titles, HUD, arrows, camera preview and the cursor; cycles only the scenes ticked below; caps the volume.' },
   { key: 'kidsScenes',       label: 'Scenes in kids mode', kind: 'kids', type: 'scenes', help: 'Order = order you ticked them in. Scored / timed games are best left out.' },
   { key: 'kidsVolume',       label: 'Kids volume', min: 0, max: 1, step: 0.05, kind: 'kids', help: 'Fraction of normal volume while kids mode is on.' },
+  { key: 'musicalTouch',     label: 'Musical touch', kind: 'kids', type: 'bool', help: 'Each child plays notes as they move: higher on the wall = higher note. Each scene has its own instrument.' },
   { key: 'autoCycle',        label: 'Auto-cycle scenes (A)', kind: 'kids', type: 'bool' },
   { key: 'autoCycleMinutes', label: 'Auto-cycle every (min)', min: 1, max: 30, step: 1, kind: 'kids' },
 

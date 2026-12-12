@@ -1,7 +1,8 @@
 // sceneManager.js — owns the current game, handles tear-down + load.
 
 export class SceneManager {
-  constructor({ canvas, ctx, motion, particles, audio, hud, ripples, three, viewport }) {
+  constructor({ canvas, ctx, motion, particles, audio, hud, ripples, three, viewport, music = null }) {
+    this.music = music;
     this.canvas = canvas;
     this.ctx = ctx;
     this.motion = motion;
@@ -74,6 +75,7 @@ export class SceneManager {
       three: this.three,
       viewport: this.viewport,
       kidsMode: this.kidsMode,
+      music: this.music,
     });
 
     game.init && game.init();

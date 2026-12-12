@@ -41,6 +41,7 @@ function makePaperFishGeom(size, depth) {
 
 export default class FishSwim {
   static title = 'Paper Fish';
+  static instrument = 'bubble'; // musical touch (see core/musicLayer.js)
   static hud = null;
   static rippleColor = '#a4eaff';
   static bgColor3D = '#5eb7d8'; // bright aqua

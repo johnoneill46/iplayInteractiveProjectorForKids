@@ -11,6 +11,7 @@ const FLAKE_COUNT = 110;
 
 export default class SnowField {
   static title = 'Snow Field';
+  static instrument = 'bell'; // musical touch (see core/musicLayer.js)
   static hud = null;
   static rippleColor = '#ffffff';
   static bgColor3D = '#e9f0fa'; // very light wintery sky

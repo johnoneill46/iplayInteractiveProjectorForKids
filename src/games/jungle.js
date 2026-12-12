@@ -9,6 +9,7 @@ const LEAF_COLORS = [0x2f8a2f, 0x3fa83f, 0x55b34a, 0x70c258];
 
 export default class Jungle {
   static title = 'Jungle';
+  static instrument = 'marimba'; // musical touch (see core/musicLayer.js)
   static hud = null;
   static rippleColor = '#9bff3d';
   static bgColor3D = '#5a8a3a'; // deep jungle floor
