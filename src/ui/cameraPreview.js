@@ -1,4 +1,8 @@
 // cameraPreview.js — bottom-left PiP camera view + discreet long-press toggle.
+// Shows exactly what the motion detector sees (camera rotation / flip settings
+// applied, no extra selfie mirroring).
+
+import { CameraTransform } from '../core/cameraTransform.js';
 
 const STORAGE_KEY = 'wiggle.previewHidden';
 const LONG_PRESS_MS = 1500;
@@ -109,7 +113,7 @@ export class CameraPreview {
         this._resizeCanvas();
       }
       if (this.canvas.width > 0) {
-        this.ctx.drawImage(this.video, 0, 0, this.canvas.width, this.canvas.height);
+        CameraTransform.draw(this.ctx, this.video, this.canvas.width, this.canvas.height);
       }
     }
     this._raf = requestAnimationFrame(this._draw);
