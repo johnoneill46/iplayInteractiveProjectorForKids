@@ -14,6 +14,7 @@ import { SettingsPanel } from './ui/settingsPanel.js';
 import { CameraPreview } from './ui/cameraPreview.js';
 import { NavArrows } from './ui/navArrows.js';
 import { HUD } from './ui/hud.js';
+import { CalibrationView } from './ui/calibrationView.js';
 
 import FlowerGrow from './games/flowerGrow.js';
 import FishSwim from './games/fishSwim.js';
@@ -86,6 +87,26 @@ scene.registerGames(GAMES);
 let preview = null;
 let navArrows = null;
 let settingsPanel = null;
+let calibrationView = null;
+
+// Post-calibration "check" overlay: projector-space grid + forced blue shadow.
+const CHECK_SECONDS = 10;
+let checkUntil = 0;
+
+function openCalibration() {
+  if (!calibrationView || calibrationView.isOpen) return;
+  if (settingsPanel && settingsPanel.open) settingsPanel.close();
+  calibrationView.open();
+}
+
+function onCalibrationSaved(corners) {
+  motion.calibrator.setCorners(corners);
+  // Show the check grid straight away so it is part of the captured background,
+  // capture the background a second later, then keep the check up for 10 s.
+  checkUntil = performance.now() + 1000 + CHECK_SECONDS * 1000;
+  detectionShadow.forceVisible = true;
+  setTimeout(() => { motion.captureBackground(); }, 1000);
+}
 
 function resizeCanvas() {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -155,6 +176,12 @@ function boot() {
     container: document.body,
     motion,
     audio,
+    onCalibrate: openCalibration,
+  });
+
+  calibrationView = new CalibrationView({
+    motion,
+    onSave: onCalibrationSaved,
   });
 
   // Apply initial settings
@@ -202,8 +229,13 @@ function boot() {
     try { detectionShadow.render(ctx); } catch (e) { console.error('[wiggle] shadow render err', e); }
     try { scene.render(t); } catch (e) { console.error('[wiggle] render err', e); }
     try { ripples.render(ctx); } catch (e) { console.error('[wiggle] ripple render err', e); }
-    if (settings.get('showDebugOverlay')) {
-      try { drawProjectorGrid(ctx, motion, viewport.w, viewport.h); } catch (e) { console.error('[wiggle] debug overlay err', e); }
+    const checking = checkUntil > 0 && performance.now() < checkUntil;
+    if (!checking && detectionShadow.forceVisible) { detectionShadow.forceVisible = false; checkUntil = 0; }
+    if (checking || settings.get('showDebugOverlay')) {
+      const label = checking
+        ? `Calibration check — wave! The blue glow should follow your hand (${Math.ceil((checkUntil - performance.now()) / 1000)}s)`
+        : null;
+      try { drawProjectorGrid(ctx, motion, viewport.w, viewport.h, { label }); } catch (e) { console.error('[wiggle] debug overlay err', e); }
     }
   });
 
@@ -226,6 +258,9 @@ function boot() {
       if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
       e.preventDefault();
       settingsPanel.toggle();
+    } else if (e.key === 'c' || e.key === 'C') {
+      e.preventDefault();
+      openCalibration();
     } else if (e.key === 'Escape' && settingsPanel.open) {
       settingsPanel.close();
     }

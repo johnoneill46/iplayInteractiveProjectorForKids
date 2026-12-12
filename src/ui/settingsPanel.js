@@ -14,10 +14,11 @@
 import { settings } from '../core/settings.js';
 
 export class SettingsPanel {
-  constructor({ container, motion, audio }) {
+  constructor({ container, motion, audio, onCalibrate }) {
     this.container = container;
     this.motion = motion;
     this.audio = audio;
+    this.onCalibrate = onCalibrate;
     this.open = false;
     this._raf = null;
     this._build();
@@ -68,7 +69,10 @@ export class SettingsPanel {
           <!-- CALIBRATION -->
           <section class="settings-section">
             <h3>Calibration</h3>
-            <div class="help">Adjust the 4 source corners so the projected floor matches the camera's view. 0,0 is top-left.</div>
+            <div class="help">Press <kbd>C</kbd> (or the button) and click the 4 corners of the projected picture in the camera image. The sliders below are for fine adjustment of the 4 source corners (0,0 is top-left of the camera frame).</div>
+            <div class="settings-buttons">
+              <button class="btn-primary" data-act="calibrate" type="button">Click-to-calibrate (C)</button>
+            </div>
             <div class="corners-grid" data-corners></div>
             <div class="settings-buttons">
               <button class="btn-secondary" data-act="reset-cal" type="button">Reset Calibration</button>
@@ -120,6 +124,9 @@ export class SettingsPanel {
       } else if (act === 'reset-bg') {
         this.motion.resetBackground();
         this._refreshBgStatus();
+      } else if (act === 'calibrate') {
+        this.close();
+        this.onCalibrate && this.onCalibrate();
       } else if (act === 'reset-cal') {
         this.motion.calibrator.reset();
         this._renderCornerControls();
@@ -275,6 +282,7 @@ export class SettingsPanel {
     this.open = true;
     this.el.hidden = false;
     this._refreshBgStatus();
+    this._renderCornerControls(); // calibration may have changed via click-to-calibrate
     this._startPreview();
   }
   close() {

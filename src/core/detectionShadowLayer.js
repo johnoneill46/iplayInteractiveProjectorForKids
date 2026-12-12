@@ -11,6 +11,7 @@ export class DetectionShadowLayer {
   constructor({ motion, viewport }) {
     this.motion = motion;
     this.viewport = viewport;
+    this.forceVisible = false; // calibration check view shows the shadow regardless of settings
     this.shadows = new Array(MAX_SHADOWS);
     for (let i = 0; i < MAX_SHADOWS; i++) {
       this.shadows[i] = {
@@ -23,7 +24,7 @@ export class DetectionShadowLayer {
   }
 
   update(dt) {
-    if (!settings.get('showShadow')) {
+    if (!this.forceVisible && !settings.get('showShadow')) {
       for (const s of this.shadows) { s.targetAlpha = 0; s.alpha *= 1 - Math.min(1, dt * settings.get('shadowFadeSpeed')); }
       return;
     }
@@ -94,7 +95,7 @@ export class DetectionShadowLayer {
   }
 
   render(ctx) {
-    if (!settings.get('showShadow')) return;
+    if (!this.forceVisible && !settings.get('showShadow')) return;
     const color = settings.get('shadowColor');
     const opacity = settings.get('shadowOpacity');
 
