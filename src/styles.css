@@ -540,6 +540,15 @@ body {
   width: 100%;
   accent-color: #7bf0c8;
 }
+.settings-select {
+  width: 100%;
+  background: #0d1120;
+  color: #f0f3ff;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 13px;
+}
 .settings-row .help {
   font-size: 11px;
   opacity: 0.55;

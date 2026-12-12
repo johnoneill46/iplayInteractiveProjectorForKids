@@ -219,7 +219,7 @@ function boot() {
   // S key — settings panel
   document.addEventListener('keydown', (e) => {
     if (e.key === 's' || e.key === 'S') {
-      if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+      if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
       e.preventDefault();
       settingsPanel.toggle();
     } else if (e.key === 'Escape' && settingsPanel.open) {

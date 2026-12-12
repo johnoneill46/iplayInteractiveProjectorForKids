@@ -4,7 +4,8 @@
 const STORAGE_KEY = 'wiggle.settings.v1';
 
 export const DEFAULTS = {
-  // ---- Camera transform ----
+  // ---- Camera ----
+  cameraDeviceId: '',       // '' = auto (prefer an external/USB camera)
   cameraRotation: 0,        // 0 / 90 / 180 / 270 degrees
   cameraFlipH: false,
   cameraFlipV: false,
@@ -52,6 +53,7 @@ export const DEFAULTS = {
 
 const PARAMS = [
   // CAMERA
+  { key: 'cameraDeviceId', label: 'Camera', kind: 'camera', type: 'camera', help: 'Auto prefers an external USB camera (e.g. Logitech) over the built-in FaceTime camera.' },
   { key: 'cameraRotation', label: 'Camera rotation', min: 0, max: 270, step: 90, kind: 'camera', help: 'Rotates the webcam frame in 90° steps before detection.' },
   { key: 'cameraFlipH',    label: 'Flip horizontal', kind: 'camera', type: 'bool' },
   { key: 'cameraFlipV',    label: 'Flip vertical',   kind: 'camera', type: 'bool' },

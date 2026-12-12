@@ -140,7 +140,19 @@ export class SettingsPanel {
     const row = document.createElement('div');
     row.className = 'settings-row';
     const val = settings.get(param.key);
-    if (param.type === 'bool') {
+    if (param.type === 'camera') {
+      row.innerHTML = `
+        <div class="row-head"><span class="label">${param.label}</span><span class="value" data-camera-active></span></div>
+        <select class="settings-select" data-key="${param.key}"></select>
+        ${param.help ? `<div class="help">${param.help}</div>` : ''}
+      `;
+      const select = row.querySelector('select');
+      select.addEventListener('change', () => settings.set(param.key, select.value));
+      this._cameraSelect = select;
+      this._cameraActive = row.querySelector('[data-camera-active]');
+      this._renderCameraOptions();
+      this.motion.onCamerasChanged(() => this._renderCameraOptions());
+    } else if (param.type === 'bool') {
       row.innerHTML = `
         <label class="bool-row">
           <input type="checkbox" data-key="${param.key}" ${val ? 'checked' : ''} />
@@ -173,6 +185,33 @@ export class SettingsPanel {
     return row;
   }
 
+  _renderCameraOptions() {
+    const select = this._cameraSelect;
+    if (!select) return;
+    const saved = settings.get('cameraDeviceId');
+    const cams = this.motion.cameras;
+    select.innerHTML = '';
+    const auto = document.createElement('option');
+    auto.value = '';
+    auto.textContent = 'Auto (prefer USB camera)';
+    select.appendChild(auto);
+    for (const c of cams) {
+      const o = document.createElement('option');
+      o.value = c.deviceId;
+      o.textContent = c.label;
+      select.appendChild(o);
+    }
+    if (saved && !cams.some(c => c.deviceId === saved)) {
+      const o = document.createElement('option');
+      o.value = saved;
+      o.textContent = 'Saved camera (not connected)';
+      select.appendChild(o);
+    }
+    select.value = saved;
+    const active = cams.find(c => c.deviceId === this.motion.currentCameraId());
+    if (this._cameraActive) this._cameraActive.textContent = active ? `using: ${active.label}` : '';
+  }
+
   _renderCornerControls() {
     const host = this.el.querySelector('[data-corners]');
     host.innerHTML = '';
@@ -203,6 +242,7 @@ export class SettingsPanel {
   }
 
   _refreshControls() {
+    this._renderCameraOptions();
     for (const param of settings.params()) {
       const input = this.el.querySelector(`input[data-key="${param.key}"]`);
       if (!input) continue;
@@ -388,7 +428,10 @@ export class SettingsPanel {
     const alive = this.motion.signal.points.filter(p => p.alive).length;
     const bg = this.motion.background.isCaptured() ? 'captured' : 'none';
     const calId = this.motion.calibrator.isIdentity() ? 'identity (default)' : 'custom';
+    const cam = this.motion.cameras.find(c => c.deviceId === this.motion.currentCameraId());
+    const camLabel = cam ? escapeHtml(cam.label) : '—';
     el.innerHTML = `
+      <div class="stat"><span>Camera</span><b>${camLabel}</b></div>
       <div class="stat"><span>Camera res</span><b>${res}</b></div>
       <div class="stat"><span>Detected</span><b>${alive}</b></div>
       <div class="stat"><span>Background</span><b>${bg}</b></div>
@@ -396,6 +439,10 @@ export class SettingsPanel {
       <div class="stat"><span>Rotation</span><b>${settings.get('cameraRotation')}°  flip ${settings.get('cameraFlipH') ? 'H' : ''}${settings.get('cameraFlipV') ? 'V' : ''}</b></div>
     `;
   }
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 }
 
 function formatVal(v) {

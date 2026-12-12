@@ -115,6 +115,10 @@ export class MotionEngine {
         this.sampleRate = settings.get('sampleRate');
         this.sampleInterval = 1000 / this.sampleRate;
       }
+      if (key === 'cameraDeviceId' || key === '*') {
+        const want = this._resolveCameraId();
+        if (this._running && (!want || want !== this.currentCameraId())) this._restartStream();
+      }
     });
   }
 
@@ -126,10 +130,7 @@ export class MotionEngine {
       throw new Error('Camera API not available in this browser.');
     }
     try {
-      this._stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 24, max: 30 } },
-        audio: false,
-      });
+      this._stream = await this._openStream(settings.get('cameraDeviceId'));
     } catch (err) {
       throw new Error(this._friendlyError(err));
     }
@@ -139,6 +140,132 @@ export class MotionEngine {
     this._running = true;
     this._ready = true;
     this._tick();
+
+    // Labels are only available once permission is granted, so pick the
+    // preferred camera now and switch to it if the first stream was another one.
+    await this.refreshCameras();
+    const want = this._resolveCameraId();
+    if (want && want !== this.currentCameraId()) this._restartStream();
+
+    if (!this._deviceListener && navigator.mediaDevices.addEventListener) {
+      this._deviceListener = () => this._onDeviceChange();
+      navigator.mediaDevices.addEventListener('devicechange', this._deviceListener);
+    }
+  }
+
+  // ---- Camera selection ----
+
+  /** Video inputs from the last enumeration: [{ deviceId, label }]. */
+  get cameras() { return this._cameras || []; }
+
+  /** deviceId of the camera feeding the current stream, or ''. */
+  currentCameraId() {
+    const track = this._stream && this._stream.getVideoTracks()[0];
+    if (!track || !track.getSettings) return '';
+    return track.getSettings().deviceId || '';
+  }
+
+  /** Subscribe to camera-list / active-camera changes. Returns an unsubscribe fn. */
+  onCamerasChanged(cb) {
+    (this._cameraSubs || (this._cameraSubs = new Set())).add(cb);
+    return () => this._cameraSubs.delete(cb);
+  }
+
+  _emitCamerasChanged() {
+    if (!this._cameraSubs) return;
+    for (const cb of this._cameraSubs) { try { cb(this.cameras); } catch (e) { console.error(e); } }
+  }
+
+  async refreshCameras() {
+    if (!navigator.mediaDevices.enumerateDevices) return this.cameras;
+    try {
+      const all = await navigator.mediaDevices.enumerateDevices();
+      this._cameras = all
+        .filter(d => d.kind === 'videoinput')
+        .map((d, i) => ({ deviceId: d.deviceId, label: d.label || `Camera ${i + 1}` }));
+    } catch (e) {
+      console.warn('[motion] enumerateDevices failed', e);
+    }
+    this._emitCamerasChanged();
+    return this.cameras;
+  }
+
+  /**
+   * The camera we should be using: the saved one if it is plugged in, else the
+   * preferred external camera. Returns '' when there is nothing better than
+   * whatever the default constraints picked (e.g. phones: keep the front cam).
+   */
+  _resolveCameraId() {
+    const cams = this.cameras;
+    const saved = settings.get('cameraDeviceId');
+    if (saved && cams.some(c => c.deviceId === saved)) return saved;
+    const external = cams.find(c => /logitech|usb/i.test(c.label));
+    if (external) return external.deviceId;
+    const BUILT_IN = /facetime|built-in|integrated/i;
+    const VIRTUAL = /virtual|obs|snap|continuity|iphone|desk view|ndi|screen/i;
+    if (cams.some(c => BUILT_IN.test(c.label))) {
+      const other = cams.find(c => !BUILT_IN.test(c.label) && !VIRTUAL.test(c.label));
+      if (other) return other.deviceId;
+    }
+    return '';
+  }
+
+  _baseConstraints() {
+    return { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 24, max: 30 } };
+  }
+
+  async _openStream(deviceId) {
+    if (deviceId) {
+      try {
+        return await navigator.mediaDevices.getUserMedia({
+          video: { ...this._baseConstraints(), deviceId: { exact: deviceId } },
+          audio: false,
+        });
+      } catch (err) {
+        console.warn('[motion] could not open camera', deviceId, err);
+      }
+    }
+    return navigator.mediaDevices.getUserMedia({
+      video: { ...this._baseConstraints(), facingMode: 'user' },
+      audio: false,
+    });
+  }
+
+  /** Stop the current tracks and reopen with the resolved camera. No page reload. */
+  async _restartStream() {
+    if (!this._running) return;
+    const token = (this._restartToken = (this._restartToken || 0) + 1);
+    this._ready = false;
+    if (this._stream) { this._stream.getTracks().forEach(t => t.stop()); this._stream = null; }
+    let stream;
+    try {
+      stream = await this._openStream(this._resolveCameraId());
+    } catch (err) {
+      console.error('[motion] camera restart failed', err);
+      return;
+    }
+    if (token !== this._restartToken || !this._running) {
+      stream.getTracks().forEach(t => t.stop());
+      return;
+    }
+    this._stream = stream;
+    this.video.srcObject = stream;
+    this.video.play().catch(() => {});
+    await this._waitForVideo(2500);
+    if (token !== this._restartToken) return;
+    // The old background belongs to a different camera.
+    this.background.reset();
+    this._prevBlobs.length = 0;
+    this._ready = true;
+    this._emitCamerasChanged();
+  }
+
+  async _onDeviceChange() {
+    await this.refreshCameras();
+    const current = this.currentCameraId();
+    const stillPresent = this.cameras.some(c => c.deviceId === current);
+    const want = this._resolveCameraId();
+    if (!stillPresent || (want && want !== current)) this._restartStream();
   }
 
   _friendlyError(err) {
@@ -165,6 +292,11 @@ export class MotionEngine {
   resume() { if (!this._running || !this._paused) return; this._paused = false; this._tick(); }
   stop() {
     this._running = false;
+    this._restartToken = (this._restartToken || 0) + 1;
+    if (this._deviceListener && navigator.mediaDevices.removeEventListener) {
+      navigator.mediaDevices.removeEventListener('devicechange', this._deviceListener);
+      this._deviceListener = null;
+    }
     if (this._timer) { clearTimeout(this._timer); this._timer = null; }
     if (this._stream) { this._stream.getTracks().forEach(t => t.stop()); this._stream = null; }
     this.video.srcObject = null;
