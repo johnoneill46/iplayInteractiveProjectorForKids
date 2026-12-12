@@ -1,5 +1,7 @@
 # Wiggle: wall projector changes
 
+> **Historical design brief.** This is the original task list used to adapt upstream [iplay](https://github.com/seancreative/iplay) for a wall projector. All six changes are implemented; see the [README](../README.md) for how the app works today. (The note below about a private fork predates the fork being shared publicly.)
+
 ## Context
 
 I'm adapting this repo (Wiggle) into an interactive wall projector for young kids. The setup:

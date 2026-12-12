@@ -1,8 +1,24 @@
-# Wiggle
+# Wiggle: interactive wall projector for kids
 
-Webcam-driven motion scenes for a projected wall (or floor, or phone). 11 playful scenes and one shared motion engine: **background subtraction plus blob tracking**, mapped into projector space by a four-corner calibration. Vanilla JS, Canvas 2D and three.js, with no ML libraries.
+Turn a laptop, a cheap mini projector and a USB webcam into an interactive play wall. Children wave, dance or stand in front of the projected picture and the scene reacts right where they are: flowers bloom, fish scatter, paint splashes, snow gets stamped, and every movement plays a note.
 
-This fork is set up as an **interactive wall projector for small children**: a MacBook drives a mini projector, a USB webcam beside the lens watches the same wall, and the scene reacts wherever the kids wave, dance or stand.
+- **11 playful scenes**, all procedural art, plus a **musical touch** layer (higher on the wall = higher note).
+- **One motion engine**: background subtraction plus blob tracking, mapped into projector space by a four-corner calibration.
+- **Kids mode**: no menus, scores, arrows or cursor; just the gentle scenes, optionally auto-cycling.
+- Vanilla JS, Canvas 2D and three.js. No ML or vision libraries, no backend, nothing leaves the browser.
+
+This is a fork of [seancreative/iplay](https://github.com/seancreative/iplay) (a floor-projection / phone motion-games project), adapted for a **wall projector in a home playroom**. See [What changed from upstream](#what-changed-from-upstream).
+
+## What you need
+
+| | Tested with | Notes |
+|---|---|---|
+| Computer | MacBook, Chrome | Any machine with a recent Chrome/Edge should work. Safari/Firefox untested. |
+| Projector | HY300-class mini projector (1280×720, ~200 ANSI lumens, HDMI) | Anything you can run as a second display. Brighter is better. |
+| Webcam | Logitech 720p USB webcam | Any USB webcam. The built-in laptop camera only works if it can see the wall. |
+| Software | Node.js 18+ and npm | Only needed to run the dev server or build. |
+
+A dim room helps a lot (see [Wall projector setup](#wall-projector-setup)).
 
 ## Quick start
 
@@ -13,7 +29,9 @@ npm run dev
 
 Open `http://localhost:5173` in Chrome. The camera works on `localhost` and on HTTPS hosts. Plain `http://<lan-ip>` will not get camera permission.
 
-Once camera permission has been granted, reloading the page skips the splash screen and goes straight back to the scene. Sound starts on the first key press or click.
+Once camera permission has been granted, reloading the page skips the splash screen and goes straight back to the scene. Sound starts on the first key press or click (browsers block audio until then).
+
+To run it without the dev server, `npm run build` and serve `dist/` from any static host over HTTPS (or `npm run preview` locally).
 
 ## Wall projector setup
 
@@ -81,6 +99,10 @@ Kids-mode defaults are marked ★. Change the list in **Settings → Kids mode &
 
 The scored and timed scenes are left out of kids mode for now.
 
+### Musical touch
+
+On by default (*Settings → Kids mode & scenes → Musical touch*). Every tracked child plays notes as they move: height on the wall sets the pitch, left/right sets the stereo pan. Notes come from a C major pentatonic scale, so any jumble of notes from several excited toddlers still sounds pleasant. Each scene picks its own instrument with `static instrument = 'harp' | 'marimba' | 'bubble' | 'chime' | 'bell'` (see `src/core/musicLayer.js` and `audio.note`).
+
 ## How detection works
 
 `src/motion/motionEngine.js` is the only camera consumer. It samples at ~18 Hz on a 128×96 canvas:
@@ -107,6 +129,7 @@ The output API is the same for every game:
 - `src/ui/calibrationView.js`: click-to-calibrate and auto-calibration.
 - `src/core/settings.js`: every tunable (`DEFAULTS` + `PARAMS`), persisted, shown in the settings panel.
 - `src/core/sceneManager.js`: owns the active game; full teardown on switch; `onLoad` hook.
+- `src/core/musicLayer.js`: musical touch (notes per tracked child, per-scene instrument).
 - `src/core/detectionShadowLayer.js`: the soft blue glow under each detected child.
 - `src/core/debugOverlay.js`: projector-space grid drawn on stage (debug overlay and calibration check).
 - `src/core/gameLoop.js`, `particlePool.js`, `rippleLayer.js`, `threeRenderer.js`, `audio.js`: render loop, pooled particles, ripples, the 3D layer, and procedural Web Audio sound effects.
@@ -132,10 +155,20 @@ The motion sample loop is allocation-free: all buffers and lookup tables are pre
 - **Reacts in the wrong place.** Recalibrate with `C`, then use the 10 s check (or the debug overlay) to confirm.
 - **A child standing still stops being detected after a while.** That's the slow learning (*Adaptive background → Learn rate (under people)*). Lower it to make it take longer.
 - **The blue glow seems to chase itself.** The camera can see the projected glow. Lower *Blue shadow → Shadow opacity*.
+- **No camera permission prompt.** You must be on `localhost` or HTTPS. On macOS also check *System Settings → Privacy & Security → Camera* allows your browser.
+- **No sound.** Press any key or click once; browsers only start audio after a user gesture. Check *Settings → Sound* and the kids volume.
+
+## Adding a scene
+
+1. Create `src/games/myScene.js` with a default-exported class. Its constructor receives the game context (`{ ctx, motion, particles, audio, hud, ripples, three, viewport, kidsMode, … }`); implement `init()`, `update(dt)`, `render(ctx)`, `destroy()` and optionally `resize()`, and set `static title = 'My Scene'`. `sparkleTrail.js` is a small one to copy.
+2. Read input from `ctx.motion` in projector space (`signal.points`, `getMotionAt`, `getMotionInRect`). Never touch the camera directly.
+3. Optionally set `static instrument = '…'` for musical touch.
+4. Import it and add it to the `GAMES` array in `src/main.js`. To include it in kids mode, tick it in *Settings → Kids mode & scenes*.
+5. Test without standing at the wall: run `npm run dev` and hold `Shift` to drive the scene with the mouse.
 
 ## Android APK (Capacitor)
 
-The mobile path is unchanged. The project is preconfigured for Capacitor. Install the optional deps and run:
+Inherited from upstream and not tested on this fork. The project is still preconfigured for Capacitor. Install the optional deps and run:
 
 ```bash
 npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor/preferences
@@ -151,8 +184,34 @@ Then build the APK in Android Studio as usual. You will need to:
 - Lock the activity to portrait: `android:screenOrientation="portrait"` on the main `<activity>`.
 - (Optional) Wire `@capacitor/preferences` into `cameraPreview.js` and the per-game `readBest/writeBest` helpers.
 
-## Notes
+## What changed from upstream
 
-- Vanilla JS, Canvas 2D and three.js. No framework, no game engine, no vision or ML libraries.
-- All art is procedural. The total asset footprint is the source code.
-- Private fork, no licence.
+Upstream ([seancreative/iplay](https://github.com/seancreative/iplay)) targets a ceiling camera over a floor projection, or a phone held up to the player. This fork adds, in order (one commit each):
+
+1. **Camera picker**: prefers an external USB webcam, dropdown in settings, hot-plug support.
+2. **Projector-space activity grid**: `grid`, `getMotionAt` and friends now respect the calibration, so every scene reacts in the right place.
+3. **Click-to-calibrate** (`C`) with optional automatic corner detection.
+4. **Adaptive background**: brightness normalisation, slow learning, light-change guard, recapture on scene switch.
+5. **Kids mode and projector keyboard controls**, plus a dev-only Shift + mouse input.
+6. **Camera preview** shows what the detector sees rather than a selfie mirror.
+7. **Musical touch.**
+
+The original design brief for these changes is in [`docs/wall-projector-brief.md`](docs/wall-projector-brief.md).
+
+## Safety
+
+This drives a projector and a camera around small children. Keep cables taped down and out of reach, mount the projector and webcam where they can't be pulled over, and never let a child look straight into the projector lens. Everything runs locally in the browser; no camera images are stored or sent anywhere (the background snapshot and calibration are kept in `localStorage`).
+
+## Contributing
+
+Issues and pull requests are welcome. Keep to the ground rules the project was built with:
+
+- Vanilla JS, no new runtime dependencies.
+- Don't change the public motion API (`signal.points[]`, `signal.grid`, `getMotionAt`, `getMotionInRect`, `tryClick`) without updating every scene.
+- Keep the motion sample loop allocation-free.
+- New tunables go in `src/core/settings.js` (`DEFAULTS` + `PARAMS`) so they persist and appear in the settings panel.
+- Run `npm run build` before opening a PR.
+
+## Licence
+
+The upstream project does not include a licence, so this fork doesn't either: the code is shared for viewing and personal experimentation, but all rights remain with the original author(s) for their parts. If you want to reuse it beyond that, ask upstream first. All art and sound are procedural and live in the source code.

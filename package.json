@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Webcam motion scenes for a projected wall — 11 playful scenes driven by background subtraction and blob tracking.",
+  "description": "Interactive wall projector for kids: webcam motion scenes driven by background subtraction and blob tracking, with kids mode and musical touch.",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
